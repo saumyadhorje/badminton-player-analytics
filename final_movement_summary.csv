@@ -1,0 +1,5 @@
+Player ID,Detected Frames,Detection Coverage (%),Movement (pixels),Average Movement per Detection Step (pixels)
+1,87,98.86,656.22,7.63
+2,62,70.45,325.0,5.33
+5,87,98.86,314.34,3.66
+8,87,98.86,522.22,6.07
