@@ -3,6 +3,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from itertools import product
 
 import cv2
 import imageio_ffmpeg
@@ -26,19 +27,152 @@ BASE_POLYGON = np.array(
     dtype=np.float32,
 )
 
-# Consistent, distinct colour for each tracking ID (OpenCV uses BGR).
+# Four consistent colours for the four physical-player slots.
+# OpenCV uses BGR colour format.
+PLAYER_COLORS = {
+    1: (255, 100, 0),    # Blue
+    2: (0, 165, 255),    # Orange
+    3: (180, 0, 180),    # Purple
+    4: (180, 105, 255),  # Pink
+}
+
+
 def get_player_color(player_id):
-    palette = [
-        (255, 100, 0),    # Blue
-        (0, 165, 255),    # Orange
-        (180, 0, 180),    # Purple
-        (180, 105, 255),  # Pink
-        (0, 220, 0),      # Green
-        (255, 255, 0),    # Cyan
-        (0, 0, 255),      # Red
-        (255, 200, 100),  # Light blue
-    ]
-    return palette[(int(player_id) - 1) % len(palette)]
+    return PLAYER_COLORS[player_id]
+
+
+# Match detections to persistent player slots using previous court positions.
+# This helps retain a player's colour even when ByteTrack changes its ID.
+def assign_physical_players(detections, identity_tracks, frame_number, fps):
+    max_gap = max(15, int(fps * 2))
+
+    # Remove identities that have been missing for too long.
+    for player_id in list(identity_tracks):
+        if frame_number - identity_tracks[player_id]["last_frame"] > max_gap:
+            del identity_tracks[player_id]
+
+    active_ids = sorted(identity_tracks)
+    detection_count = len(detections)
+
+    assignments = [None] * detection_count
+
+    if active_ids and detection_count:
+        best_cost = float("inf")
+        best_assignment = None
+
+        # Try all possible unique assignments across the four players.
+        for candidate in product(active_ids + [None], repeat=detection_count):
+            assigned_ids = [p for p in candidate if p is not None]
+
+            if len(assigned_ids) != len(set(assigned_ids)):
+                continue
+
+            total_cost = 0
+            valid = True
+
+            for index, player_id in enumerate(candidate):
+                if player_id is None:
+                    total_cost += 1000
+                    continue
+
+                x = detections[index][1]
+                y = detections[index][2]
+
+                state = identity_tracks[player_id]
+                gap = frame_number - state["last_frame"]
+
+                predicted_x = state["x"] + state["vx"] * gap
+                predicted_y = state["y"] + state["vy"] * gap
+
+                distance = np.sqrt(
+                    (x - predicted_x) ** 2 +
+                    (y - predicted_y) ** 2
+                )
+
+                max_distance = min(45 + 18 * gap, 180)
+
+                if distance > max_distance:
+                    valid = False
+                    break
+
+                total_cost += distance
+
+            if valid and total_cost < best_cost:
+                best_cost = total_cost
+                best_assignment = candidate
+
+        if best_assignment is not None:
+            assignments = list(best_assignment)
+
+    # Assign unmatched detections to unused player slots.
+    for index, player_id in enumerate(assignments):
+        if player_id is not None:
+            continue
+
+        used_ids = {p for p in assignments if p is not None}
+        available_ids = [
+            p for p in range(1, 5) if p not in used_ids
+        ]
+
+        if not available_ids:
+            continue
+
+        x = detections[index][1]
+        y = detections[index][2]
+
+        # Prefer the closest unused existing identity if one is available.
+        existing_available = [
+            p for p in available_ids if p in identity_tracks
+        ]
+
+        if existing_available:
+            def predicted_distance(p):
+                state = identity_tracks[p]
+                gap = frame_number - state["last_frame"]
+                px = state["x"] + state["vx"] * gap
+                py = state["y"] + state["vy"] * gap
+                return np.sqrt((x - px) ** 2 + (y - py) ** 2)
+
+            player_id = min(existing_available, key=predicted_distance)
+        else:
+            # New player: assign the next unused slot.
+            player_id = min(available_ids)
+
+        assignments[index] = player_id
+
+    # Update each player's position and movement estimate.
+    for index, player_id in enumerate(assignments):
+        if player_id is None:
+            continue
+
+        x = detections[index][1]
+        y = detections[index][2]
+
+        if player_id in identity_tracks:
+            state = identity_tracks[player_id]
+            gap = frame_number - state["last_frame"]
+
+            if gap > 0:
+                new_vx = (x - state["x"]) / gap
+                new_vy = (y - state["y"]) / gap
+
+                state["vx"] = 0.5 * state["vx"] + 0.5 * new_vx
+                state["vy"] = 0.5 * state["vy"] + 0.5 * new_vy
+
+            state["x"] = x
+            state["y"] = y
+            state["last_frame"] = frame_number
+
+        else:
+            identity_tracks[player_id] = {
+                "x": x,
+                "y": y,
+                "vx": 0.0,
+                "vy": 0.0,
+                "last_frame": frame_number,
+            }
+
+    return assignments
 
 
 st.title("🏸 AI-Based Badminton Player Tracking & Movement Analysis")
@@ -54,6 +188,7 @@ st.info(
 @st.cache_resource
 def load_model():
     return YOLO("yolo11n.pt")
+
 
 uploaded_video = st.file_uploader(
     "Upload a badminton video",
@@ -129,6 +264,8 @@ if uploaded_video is not None:
 
             player_positions = []
             trails = {}
+            identity_tracks = {}
+
             frame_number = 0
             progress = st.progress(0)
             status = st.empty()
@@ -141,6 +278,7 @@ if uploaded_video is not None:
                 model.predictor = None
 
                 status.write("Detecting and tracking players...")
+
                 while True:
                     success, frame = cap.read()
                     if not success:
@@ -162,6 +300,7 @@ if uploaded_video is not None:
                     )
 
                     annotated = frame.copy()
+
                     cv2.polylines(
                         annotated, [court_polygon], True, (0, 255, 255), 2
                     )
@@ -169,9 +308,11 @@ if uploaded_video is not None:
                     boxes = results[0].boxes
                     if boxes is not None and boxes.id is not None:
                         coordinates = boxes.xyxy.cpu().numpy()
-                        track_ids = boxes.id.int().cpu().tolist()
+                        confidences = boxes.conf.cpu().numpy()
 
-                        for box, track_id in zip(coordinates, track_ids):
+                        valid_detections = []
+
+                        for box, confidence in zip(coordinates, confidences):
                             x1, y1, x2, y2 = map(int, box)
                             foot_x = int((x1 + x2) / 2)
                             foot_y = y2
@@ -181,38 +322,77 @@ if uploaded_video is not None:
                             )
 
                             if inside >= 0:
-                                player_positions.append(
-                                    {
-                                        "frame": frame_number,
-                                        "player_id": track_id,
-                                        "x": foot_x,
-                                        "y": foot_y,
-                                    }
-                                )
-                                trails.setdefault(track_id, []).append((foot_x, foot_y))
-
-                                # Use the same colour for this player's box and label.
-                                player_color = get_player_color(track_id)
-
-                                cv2.rectangle(
-                                    annotated,
-                                    (x1, y1),
-                                    (x2, y2),
-                                    player_color,
-                                    2,
+                                valid_detections.append(
+                                    (box, foot_x, foot_y, float(confidence))
                                 )
 
-                                cv2.putText(
-                                    annotated,
-                                    f"Player {track_id}",
-                                    (x1, max(y1 - 10, 20)),
-                                    cv2.FONT_HERSHEY_SIMPLEX,
-                                    0.55,
-                                    player_color,
-                                    2,
-                                )
+                        # Keep at most four detections, preferring higher confidence.
+                        valid_detections.sort(
+                            key=lambda item: item[3], reverse=True
+                        )
+                        valid_detections = valid_detections[:4]
 
-                    # Draw each player's trail using their own consistent colour.
+                        # Sort left-to-right for initial player-slot assignment.
+                        valid_detections.sort(
+                            key=lambda item: (item[1], item[2])
+                        )
+
+                        # Match physical players independently of ByteTrack's temporary IDs.
+                        detections_for_matching = [
+                            (item[0], item[1], item[2])
+                            for item in valid_detections
+                        ]
+
+                        physical_ids = assign_physical_players(
+                            detections_for_matching,
+                            identity_tracks,
+                            frame_number,
+                            fps,
+                        )
+
+                        for detection, player_id in zip(
+                            valid_detections, physical_ids
+                        ):
+                            if player_id is None:
+                                continue
+
+                            box, foot_x, foot_y, confidence = detection
+                            x1, y1, x2, y2 = map(int, box)
+
+                            player_positions.append(
+                                {
+                                    "frame": frame_number,
+                                    "player_id": player_id,
+                                    "x": foot_x,
+                                    "y": foot_y,
+                                }
+                            )
+
+                            trails.setdefault(player_id, []).append(
+                                (foot_x, foot_y)
+                            )
+
+                            player_color = get_player_color(player_id)
+
+                            cv2.rectangle(
+                                annotated,
+                                (x1, y1),
+                                (x2, y2),
+                                player_color,
+                                2,
+                            )
+
+                            cv2.putText(
+                                annotated,
+                                f"Player {player_id}",
+                                (x1, max(y1 - 10, 20)),
+                                cv2.FONT_HERSHEY_SIMPLEX,
+                                0.55,
+                                player_color,
+                                2,
+                            )
+
+                    # Draw each physical player's trail in their fixed colour.
                     for player_id, points in trails.items():
                         if len(points) > 1:
                             player_color = get_player_color(player_id)
@@ -348,7 +528,8 @@ if uploaded_video is not None:
                 plt.close(fig)
 
             st.caption(
-                "Tracking IDs are temporary and may change when a player is occluded. "
+                "Four player identities are estimated using court position and recent movement. "
+                "They may still be confused when players cross, overlap, or move far between frames. "
                 "Movement is measured in pixels, not metres. Court filtering is calibrated "
                 "for a similar fixed-camera angle; other views may need recalibration."
             )
