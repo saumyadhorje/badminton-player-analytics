@@ -1,3 +1,4 @@
+
 import os
 import subprocess
 import tempfile
@@ -24,6 +25,21 @@ BASE_POLYGON = np.array(
     [[465, 140], [705, 140], [1024, 576], [147, 576]],
     dtype=np.float32,
 )
+
+# Consistent, distinct colour for each tracking ID (OpenCV uses BGR).
+def get_player_color(player_id):
+    palette = [
+        (255, 100, 0),    # Blue
+        (0, 165, 255),    # Orange
+        (180, 0, 180),    # Purple
+        (180, 105, 255),  # Pink
+        (0, 220, 0),      # Green
+        (255, 255, 0),    # Cyan
+        (0, 0, 255),      # Red
+        (255, 200, 100),  # Light blue
+    ]
+    return palette[(int(player_id) - 1) % len(palette)]
+
 
 st.title("🏸 AI-Based Badminton Player Tracking & Movement Analysis")
 st.write(
@@ -175,27 +191,38 @@ if uploaded_video is not None:
                                 )
                                 trails.setdefault(track_id, []).append((foot_x, foot_y))
 
+                                # Use the same colour for this player's box and label.
+                                player_color = get_player_color(track_id)
+
                                 cv2.rectangle(
-                                    annotated, (x1, y1), (x2, y2), (0, 255, 0), 2
+                                    annotated,
+                                    (x1, y1),
+                                    (x2, y2),
+                                    player_color,
+                                    2,
                                 )
+
                                 cv2.putText(
                                     annotated,
                                     f"Player {track_id}",
                                     (x1, max(y1 - 10, 20)),
                                     cv2.FONT_HERSHEY_SIMPLEX,
                                     0.55,
-                                    (0, 255, 0),
+                                    player_color,
                                     2,
                                 )
 
-                    for points in trails.values():
+                    # Draw each player's trail using their own consistent colour.
+                    for player_id, points in trails.items():
                         if len(points) > 1:
+                            player_color = get_player_color(player_id)
+
                             cv2.polylines(
                                 annotated,
                                 [np.array(points, dtype=np.int32)],
                                 False,
-                                (0, 255, 255),
-                                2,
+                                player_color,
+                                3,
                             )
 
                     writer.write(annotated)
