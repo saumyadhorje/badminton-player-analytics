@@ -1,8 +1,8 @@
-# 🏸 AI-Based Badminton Player Tracking & Movement Analysis
+# AI-Based Badminton Player Tracking & Movement Analysis
 
-An AI-powered computer vision application that detects, tracks, and analyzes badminton players from uploaded match videos using **YOLO11 and ByteTrack**.
+An AI-powered computer vision application that detects, tracks, and analyzes badminton players from uploaded match videos using **YOLO11n and ByteTrack**.
 
-Users can upload a badminton video, run automated player tracking, visualize player movement, and explore movement statistics through an interactive Streamlit dashboard.
+Users can upload badminton videos, run automated player tracking, visualize player movement, and explore movement statistics through an interactive Streamlit dashboard.
 
 ## 🚀 Features
 
@@ -50,13 +50,13 @@ Users can upload a badminton video, run automated player tracking, visualize pla
 
 ## ⚙️ Processing Constraints
 
-The hosted application is designed with resource limitations in mind:
+The hosted live application is designed with resource limitations in mind:
 
-- Maximum recommended video duration: 30 seconds
-- Supported initial formats: MP4, MOV, AVI
-- Video resizing for efficient inference
+- Maximum video upload size: 50 MB
+- Maximum video duration: 30 seconds
+- Supported formats: MP4, MOV, AVI
+- Video resizing to a maximum resolution of 640 × 360
 - YOLO11n inference on CPU
-- Video processing starts after the user clicks **Start Analysis**
 
 Actual processing time depends on video resolution, duration, and available computing resources.
 
@@ -64,6 +64,7 @@ Actual processing time depends on video resolution, duration, and available comp
 
 - Tracking IDs are temporary and do not represent permanent player identities.
 - ByteTrack may assign a new ID when a player is lost or occluded.
+- Player identity association can become unreliable when players overlap or cross paths.
 - Court boundaries are calibrated for a particular camera perspective and may require adjustment for different camera angles.
 - Movement measurements are calculated in pixels, not real-world metres.
 - The current system focuses on player detection and movement, not shuttlecock tracking or shot classification.
@@ -73,7 +74,7 @@ Actual processing time depends on video resolution, duration, and available comp
 Clone the repository:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/badminton-player-analytics.git
+git clone https://github.com/saumyadhorje/badminton-player-analytics.git
 cd badminton-player-analytics
 ```
 
@@ -83,7 +84,13 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-Run the application:
+Run the live video-processing application:
+
+```bash
+streamlit run live_app.py
+```
+
+To run the showcase application:
 
 ```bash
 streamlit run showcase_app.py
@@ -91,10 +98,23 @@ streamlit run showcase_app.py
 
 ## 🌐 Deployment
 
-Deployed using Streamlit Community Cloud.
+The project includes two applications deployed using Streamlit Community Cloud.
 
-**Live Demo:** https://bappton-player-analytics-h7utgbgyvshupznuhiljtv.streamlit.app/
+### 1. Original Showcase Demo
 
+A demonstration using a preprocessed badminton doubles video with four tracked player IDs. It displays the generated movement visualizations, heatmaps, and analysis results.
+
+**Live Demo:**  
+https://bappton-player-analytics-h7utgbgyvshupznuhiljtv.streamlit.app/
+
+### 2. Live Video Upload Application
+
+An interactive application that allows users to upload their own badminton videos and run automated player detection, tracking, and movement analysis.
+
+**Live Demo:**  
+https://bappton-player-analytics-lvdwkcjtxq4ikgbkbh66ug.streamlit.app/
 ## 👩‍💻 Project Objective
 
 The objective is to demonstrate how computer vision and multi-object tracking can be applied to sports analytics to extract player movement patterns and generate meaningful visual insights from match footage.
+
+The project is an ongoing implementation, with scope for improvements in player re-identification, tracking accuracy, court calibration, and advanced sports analytics.
